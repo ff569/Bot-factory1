@@ -1,7 +1,7 @@
 """
-BOT-FACTORY v6.0 — ФИНАЛЬНАЯ ВЕРСИЯ
-VIP-статус создателя, статистика, отзывы, жалобы, идеи
-Профессиональное приветствие, админ-панель
+BOT-FACTORY v7.0 — ЭКСКЛЮЗИВ ДЛЯ СОЗДАТЕЛЯ
+VIP-команды только для админа, рыночные цены, расширенный функционал
+Бесплатная генерация для админа, расширенная статистика, уведомления
 Render.com, aiohttp антисон, OpenRouter + шаблоны
 Оплата Telegram Stars
 """
@@ -67,6 +67,13 @@ def init_db():
         message TEXT,
         date TEXT
     )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS admin_generations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product TEXT,
+        data TEXT,
+        mode TEXT,
+        date TEXT
+    )""")
     conn.commit()
     conn.close()
 
@@ -97,6 +104,15 @@ def add_feedback(user_id, username, fb_type, message):
     conn.commit()
     conn.close()
 
+def add_admin_gen(product, data, mode):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    c.execute("INSERT INTO admin_generations (product, data, mode, date) VALUES (?, ?, ?, ?)",
+              (product, str(data), mode, now))
+    conn.commit()
+    conn.close()
+
 def get_stats():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -110,8 +126,10 @@ def get_stats():
     top_products = c.fetchall()
     c.execute("SELECT * FROM sales ORDER BY id DESC LIMIT 5")
     last_sales = c.fetchall()
+    c.execute("SELECT COUNT(*) FROM admin_generations")
+    admin_gens = c.fetchone()[0]
     conn.close()
-    return users, sales, total, top_products, last_sales
+    return users, sales, total, top_products, last_sales, admin_gens
 
 # === ЗАГРУЗКА МОДЕЛЕЙ ===
 def fetch_free_models():
@@ -169,24 +187,31 @@ bot = Bot(token=TOKEN)
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage)
 
+# Рыночные цены
 PRODUCTS = {
     "bot_visitor": {
         "name": "🤖 Бот-Визитка",
-        "desc": "Визитка: фото, услуги, контакты. Для фрилансеров.",
-        "price": 199,
+        "desc": "Красивая визитка: фото, услуги, контакты, отзывы. Для фрилансеров и экспертов.",
+        "price": 599,
         "prompt": "Напиши код Telegram бота на aiogram 3.x. Бот-визитка. Имя: {name}. Услуги: {about}. Контакт: @{contact}. При /start выводит инфу и 3 инлайн-кнопки: Связаться (url t.me/{contact}), Портфолио (url t.me/{contact}), Отзывы (callback_data=reviews). ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен из config.ini."
     },
     "bot_quiz": {
         "name": "📋 Бот-Квиз",
-        "desc": "Опросник на 5 вопросов. Ответы сохраняются.",
-        "price": 349,
-        "prompt": "Напиши код Telegram бота на aiogram 3.x. Опросник: {quiz_title}. 5 вопросов через FSM. Ответы сохраняются в словарь. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен из config.ini."
+        "desc": "Опросник на 5 вопросов с сохранением ответов. Для прогрева и лидогенерации.",
+        "price": 999,
+        "prompt": "Напиши код Telegram бота на aiogram 3.x. Опросник: {quiz_title}. 5 вопросов через FSM. Ответы сохраняются в словарь и выводятся в конце. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен из config.ini."
     },
     "bot_notify": {
         "name": "🔔 Бот-Рассылка",
-        "desc": "Сбор подписчиков + админская рассылка.",
-        "price": 449,
-        "prompt": "Напиши код Telegram бота на aiogram 3.x. Рассылка: {channel_name}. /start добавляет юзера в SQLite. Команда /send только для ADMIN_ID. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен и ADMIN_ID из config.ini."
+        "desc": "Сбор подписчиков в базу + админская рассылка. Для каналов и бизнеса.",
+        "price": 1499,
+        "prompt": "Напиши код Telegram бота на aiogram 3.x. Рассылка: {channel_name}. /start добавляет юзера в SQLite. Команда /send только для ADMIN_ID, рассылает текст всем. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен и ADMIN_ID из config.ini."
+    },
+    "bot_shop": {
+        "name": "🛒 Мини-Магазин",
+        "desc": "Каталог товаров, корзина, заявки админу. Для продаж в Telegram.",
+        "price": 1999,
+        "prompt": "Напиши код Telegram бота на aiogram 3.x. Магазин: {shop_name}. 3 товара с ценами. Инлайн-кнопки для выбора. Заявка пересылается ADMIN_ID. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен и ADMIN_ID из config.ini."
     }
 }
 
@@ -268,6 +293,31 @@ async def send(m:types.Message):
  await m.answer(f"✅ Отправлено {{cnt}}")
 async def main():init_db();await dp.start_polling(bot)
 if __name__=="__main__":asyncio.run(main())
+''',
+    "bot_shop": lambda d: f'''import asyncio, logging
+from aiogram import Bot, Dispatcher, types
+from aiogram.filters import Command
+from configparser import ConfigParser
+logging.basicConfig(level=logging.INFO)
+c=ConfigParser();c.read("config.ini")
+TOKEN=c.get("BOT","TOKEN");ADMIN_ID=int(c.get("BOT","ADMIN_ID","0"))
+bot=Bot(token=TOKEN);dp=Dispatcher()
+PRODUCTS={{"Товар 1":"1000 руб","Товар 2":"2000 руб","Товар 3":"3000 руб"}}
+@dp.message(Command("start"))
+async def s(m:types.Message):
+ t="🛒 *{d.get('shop_name','Магазин')}*\\n\\nВыберите товар:"
+ kb=types.InlineKeyboardMarkup(inline_keyboard=[
+  [types.InlineKeyboardButton(text=f"{{k}} - {{v}}",callback_data=f"buy_{{k}}")] for k,v in PRODUCTS.items()
+ ]+[[types.InlineKeyboardButton(text="📞 Контакты",url=f"https://t.me/{d.get('contact_username','username')}")]])
+ await m.answer(t,parse_mode="Markdown",reply_markup=kb)
+@dp.callback_query(lambda c:c.data.startswith("buy_"))
+async def buy(c:types.CallbackQuery):
+ item=c.data.replace("buy_","")
+ await c.message.answer(f"✅ Вы выбрали: {{item}} за {{PRODUCTS[item]}}\\nАдмин свяжется с вами.")
+ await bot.send_message(ADMIN_ID,f"🛒 Новый заказ: {{item}} - {{PRODUCTS[item]}}\\nОт: @{{c.from_user.username or c.from_user.id}}")
+ await c.answer()
+async def main():await dp.start_polling(bot)
+if __name__=="__main__":asyncio.run(main())
 '''
 }
 
@@ -277,12 +327,17 @@ class OrderState(StatesGroup):
     entering_contact = State()
     entering_quiz_title = State()
     entering_channel_name = State()
+    entering_shop_name = State()
     confirming = State()
 
 class FeedbackState(StatesGroup):
     waiting_review = State()
     waiting_complaint = State()
     waiting_idea = State()
+
+class AdminGenState(StatesGroup):
+    choosing_product = State()
+    entering_data = State()
 
 async def generate_with_ai(prompt):
     if not OPENROUTER_KEY:
@@ -334,35 +389,29 @@ async def start(m: Message):
     add_user(m.from_user.id, m.from_user.username or "unknown")
     
     welcome_text = (
-        "🤖 *BOT FACTORY v6.0*\n"
+        "🤖 *BOT FACTORY v7.0*\n"
         "—————————————————\n"
         "🚀 *Создаю Telegram-ботов под ключ*\n\n"
-        "📌 *Что я умею:*\n"
-        "• Бот-Визитка — 199⭐\n"
-        "• Бот-Квиз — 349⭐\n"
-        "• Бот-Рассылка — 449⭐\n\n"
-        "🧠 *Как создаю:*\n"
-        "Сначала пробую нейросеть (OpenRouter).\n"
-        "Если ИИ не справился — даю проверенный шаблон.\n"
+        "📌 *Каталог:*\n"
+        "• Бот-Визитка — 599⭐ (~900₽)\n"
+        "• Бот-Квиз — 999⭐ (~1500₽)\n"
+        "• Бот-Рассылка — 1499⭐ (~2250₽)\n"
+        "• Мини-Магазин — 1999⭐ (~3000₽)\n\n"
+        "🧠 *Технология:*\n"
+        "Нейросеть (OpenRouter) или проверенный шаблон.\n"
         "Ты получишь работающий код в любом случае.\n\n"
         "💳 *Оплата:* Telegram Stars (без карт)\n"
         "⚡ *Запуск:* за 5 минут по инструкции\n"
-        "🛡 *Гарантия:* если что-то не работает — поддержка поможет\n\n"
-        f"📊 *Статистика бота:*\n"
-        f"• Моделей ИИ в пуле: {len(WORKING_MODELS)}\n"
-        "• Сервер: Render.com (24/7 без сна)\n\n"
+        "🛡 *Гарантия:* поддержка поможет с запуском\n\n"
         "👇 *Выбери действие:*"
     )
     
     if m.from_user.id == ADMIN_ID:
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
             [types.InlineKeyboardButton(text="👑 АДМИН-ПАНЕЛЬ", callback_data="admin_panel")],
-            [types.InlineKeyboardButton(text="🛍 Каталог ботов", callback_data="catalog")],
-            [types.InlineKeyboardButton(text="🚀 Начать", callback_data="catalog")],
-            [types.InlineKeyboardButton(text="❓ Как работает", callback_data="howto")],
-            [types.InlineKeyboardButton(text="⭐ Оставить отзыв", callback_data="leave_review")],
-            [types.InlineKeyboardButton(text="😢 Пожаловаться", callback_data="leave_complaint")],
-            [types.InlineKeyboardButton(text="💡 Предложить идею", callback_data="leave_idea")],
+            [types.InlineKeyboardButton(text="🆓 БЕСПЛАТНАЯ ГЕНЕРАЦИЯ", callback_data="admin_free_gen")],
+            [types.InlineKeyboardButton(text="🛍 Каталог", callback_data="catalog")],
+            [types.InlineKeyboardButton(text="⭐ Отзывы", callback_data="view_feedback")],
             [types.InlineKeyboardButton(text="💬 Поддержка", url=f"https://t.me/{SELLER_USERNAME}")]
         ])
     else:
@@ -383,26 +432,39 @@ async def start(m: Message):
 @dp.callback_query(F.data == "admin_panel")
 async def admin_panel(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
-        await c.answer("Только для админа")
+        await c.answer("🔒 Только для создателя")
         return
+    users, sales, total, top_products, last_sales, admin_gens = get_stats()
+    text = (
+        f"👑 *АДМИН-ПАНЕЛЬ*\n"
+        f"—————————————————\n"
+        f"👥 Пользователей: {users}\n"
+        f"💰 Продаж: {sales}\n"
+        f"💵 Выручка: {total} ⭐\n"
+        f"🆓 Твоих генераций: {admin_gens}\n"
+    )
+    if top_products:
+        text += "\n*Топ товаров:*\n"
+        for p, cnt in top_products:
+            text += f"• {p}: {cnt} шт.\n"
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="📊 Статистика", callback_data="stats")],
+        [types.InlineKeyboardButton(text="📊 Полная статистика", callback_data="stats")],
         [types.InlineKeyboardButton(text="💰 История продаж", callback_data="sales_history")],
         [types.InlineKeyboardButton(text="🧠 Тест ИИ", callback_data="test_ai")],
-        [types.InlineKeyboardButton(text="⭐ Отзывы", callback_data="view_feedback")],
         [types.InlineKeyboardButton(text="🔄 Обновить модели", callback_data="refresh_models")],
+        [types.InlineKeyboardButton(text="🆓 Бесплатная генерация", callback_data="admin_free_gen")],
         [types.InlineKeyboardButton(text="🔙 Главное меню", callback_data="back_to_start")],
     ])
-    await c.message.answer("👑 *АДМИН-ПАНЕЛЬ*\nВыберите действие:", reply_markup=kb, parse_mode="Markdown")
+    await c.message.answer(text, reply_markup=kb, parse_mode="Markdown")
     await c.answer()
 
 @dp.callback_query(F.data == "stats")
 async def stats(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
-        await c.answer("Только для админа")
+        await c.answer("🔒 Только для создателя")
         return
-    users, sales, total, top_products, last_sales = get_stats()
-    text = f"📊 *Статистика*\n\n👥 Пользователей: {users}\n💰 Продаж: {sales}\n💵 Выручка: {total} ⭐\n\n"
+    users, sales, total, top_products, last_sales, admin_gens = get_stats()
+    text = f"📊 *Полная статистика*\n\n👥 Пользователей: {users}\n💰 Продаж: {sales}\n💵 Выручка: {total} ⭐\n🆓 Твоих генераций: {admin_gens}\n\n"
     if top_products:
         text += "*Топ товаров:*\n"
         for p, cnt in top_products:
@@ -413,22 +475,29 @@ async def stats(c: CallbackQuery):
 @dp.callback_query(F.data == "sales_history")
 async def sales_history(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
-        await c.answer("Только для админа")
+        await c.answer("🔒 Только для создателя")
         return
-    _, _, _, _, last_sales = get_stats()
-    if not last_sales:
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("SELECT * FROM sales ORDER BY id DESC LIMIT 20")
+    rows = c.fetchall()
+    conn.close()
+    if not rows:
         await c.message.answer("Продаж пока нет.")
     else:
         text = "*Последние продажи:*\n\n"
-        for s in last_sales:
+        total_sum = 0
+        for s in rows:
             text += f"• {s[2]} — {s[3]} ({s[4]}⭐) [{s[6]}]\n"
+            total_sum += s[4]
+        text += f"\n💵 *Всего за период: {total_sum} ⭐*"
         await c.message.answer(text, parse_mode="Markdown")
     await c.answer()
 
 @dp.callback_query(F.data == "test_ai")
 async def test_ai(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
-        await c.answer("Только для админа")
+        await c.answer("🔒 Только для создателя")
         return
     await c.message.answer("🧠 Тестирую ИИ-генерацию...")
     prompt = "Напиши код Telegram бота на aiogram 3.x. Простая визитка. Имя: Тест. ТОЛЬКО КОД."
@@ -442,11 +511,11 @@ async def test_ai(c: CallbackQuery):
 @dp.callback_query(F.data == "view_feedback")
 async def view_feedback(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
-        await c.answer("Только для админа")
+        await c.answer("🔒 Только для создателя")
         return
     conn = sqlite3.connect(DB_FILE)
     cur = conn.cursor()
-    cur.execute("SELECT * FROM feedback ORDER BY id DESC LIMIT 10")
+    cur.execute("SELECT * FROM feedback ORDER BY id DESC LIMIT 20")
     rows = cur.fetchall()
     conn.close()
     if not rows:
@@ -454,14 +523,14 @@ async def view_feedback(c: CallbackQuery):
     else:
         text = "*Последние отзывы/жалобы/идеи:*\n\n"
         for r in rows:
-            text += f"[{r[3]}] @{r[2]}: {r[4][:50]}...\n"
+            text += f"[{r[3]}] @{r[2]}: {r[4][:80]}...\n"
         await c.message.answer(text, parse_mode="Markdown")
     await c.answer()
 
 @dp.callback_query(F.data == "refresh_models")
 async def refresh_models(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
-        await c.answer("Только для админа")
+        await c.answer("🔒 Только для создателя")
         return
     global WORKING_MODELS
     new_models = fetch_free_models()
@@ -479,15 +548,62 @@ async def back_to_start(c: CallbackQuery):
     await start(c.message)
     await c.answer()
 
+# === БЕСПЛАТНАЯ ГЕНЕРАЦИЯ ДЛЯ АДМИНА ===
+
+@dp.callback_query(F.data == "admin_free_gen")
+async def admin_free_gen(c: CallbackQuery, state: FSMContext):
+    if c.from_user.id != ADMIN_ID:
+        await c.answer("🔒 Только для создателя")
+        return
+    kb = types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🤖 Визитка (599⭐)", callback_data="genfree_bot_visitor")],
+        [types.InlineKeyboardButton(text="📋 Квиз (999⭐)", callback_data="genfree_bot_quiz")],
+        [types.InlineKeyboardButton(text="🔔 Рассылка (1499⭐)", callback_data="genfree_bot_notify")],
+        [types.InlineKeyboardButton(text="🛒 Магазин (1999⭐)", callback_data="genfree_bot_shop")],
+        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_panel")],
+    ])
+    await c.message.answer("🆓 *БЕСПЛАТНАЯ ГЕНЕРАЦИЯ*\nВыбери тип бота для себя:", reply_markup=kb, parse_mode="Markdown")
+    await c.answer()
+
+@dp.callback_query(F.data.startswith("genfree_"))
+async def genfree_select(c: CallbackQuery, state: FSMContext):
+    if c.from_user.id != ADMIN_ID:
+        await c.answer("🔒 Только для создателя")
+        return
+    pid = c.data.replace("genfree_", "")
+    if pid not in PRODUCTS:
+        await c.answer("Ошибка")
+        return
+    await state.update_data(product_id=pid, free_mode=True)
+    if pid == "bot_visitor":
+        await c.message.answer("👤 Введите имя / название:")
+        await state.set_state(OrderState.entering_name)
+    elif pid == "bot_quiz":
+        await c.message.answer("📋 Введите тему квиза:")
+        await state.set_state(OrderState.entering_quiz_title)
+    elif pid == "bot_notify":
+        await c.message.answer("📢 Название рассылки:")
+        await state.set_state(OrderState.entering_channel_name)
+    elif pid == "bot_shop":
+        await c.message.answer("🛒 Название магазина:")
+        await state.set_state(OrderState.entering_shop_name)
+    await c.answer()
+
+@dp.message(OrderState.entering_shop_name)
+async def get_shop_name(m: Message, state: FSMContext):
+    await state.update_data(shop_name=m.text)
+    await m.answer("📞 Telegram username для связи (без @):")
+    await state.set_state(OrderState.entering_contact)
+
 # === КАТАЛОГ ===
 
 @dp.callback_query(F.data == "catalog")
 async def catalog(c: CallbackQuery):
     for pid, p in PRODUCTS.items():
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
-             [types.InlineKeyboardButton(text=f"🎯 Выбрать ({p['price']}⭐)", callback_data=f"select_{pid}")]
+            [types.InlineKeyboardButton(text=f"🎯 Выбрать ({p['price']}⭐)", callback_data=f"select_{pid}")]
         ])
-        await c.message.answer(f"*{p['name']}*\n{p['desc']}\nЦена: {p['price']}⭐", reply_markup=kb, parse_mode="Markdown")
+        await c.message.answer(f"*{p['name']}*\n{p['desc']}\nЦена: {p['price']}⭐ (~{p['price']*1.5:.0f}₽)", reply_markup=kb, parse_mode="Markdown")
     await c.answer()
 
 @dp.callback_query(F.data == "howto")
@@ -543,7 +659,7 @@ async def save_idea(m: Message, state: FSMContext):
         await bot.send_message(ADMIN_ID, f"💡 Идея от @{m.from_user.username}:\n{m.text}")
     await state.clear()
 
-# === ПОКУПКА ===
+# === ПОКУПКА (с учётом бесплатного режима для админа) ===
 
 @dp.callback_query(F.data.startswith("select_"))
 async def select_product(c: CallbackQuery, state: FSMContext):
@@ -551,7 +667,7 @@ async def select_product(c: CallbackQuery, state: FSMContext):
     if pid not in PRODUCTS:
         await c.answer("Ошибка")
         return
-    await state.update_data(product_id=pid)
+    await state.update_data(product_id=pid, free_mode=False)
     if pid == "bot_visitor":
         await c.message.answer("👤 Введите имя / название:")
         await state.set_state(OrderState.entering_name)
@@ -561,6 +677,9 @@ async def select_product(c: CallbackQuery, state: FSMContext):
     elif pid == "bot_notify":
         await c.message.answer("📢 Название рассылки:")
         await state.set_state(OrderState.entering_channel_name)
+    elif pid == "bot_shop":
+        await c.message.answer("🛒 Название магазина:")
+        await state.set_state(OrderState.entering_shop_name)
     await c.answer()
 
 @dp.message(OrderState.entering_name)
@@ -578,17 +697,29 @@ async def get_about(m: Message, state: FSMContext):
 @dp.message(OrderState.entering_contact)
 async def get_contact(m: Message, state: FSMContext):
     await state.update_data(contact_username=m.text.replace("@","").strip())
-    await show_invoice(m, state)
+    data = await state.get_data()
+    if data.get("free_mode"):
+        await generate_and_send(m, state)
+    else:
+        await show_invoice(m, state)
 
 @dp.message(OrderState.entering_quiz_title)
 async def get_quiz(m: Message, state: FSMContext):
     await state.update_data(quiz_title=m.text)
-    await show_invoice(m, state)
+    data = await state.get_data()
+    if data.get("free_mode"):
+        await generate_and_send(m, state)
+    else:
+        await show_invoice(m, state)
 
 @dp.message(OrderState.entering_channel_name)
 async def get_channel(m: Message, state: FSMContext):
     await state.update_data(channel_name=m.text)
-    await show_invoice(m, state)
+    data = await state.get_data()
+    if data.get("free_mode"):
+        await generate_and_send(m, state)
+    else:
+        await show_invoice(m, state)
 
 async def show_invoice(m: Message, state: FSMContext):
     data = await state.get_data()
@@ -613,16 +744,24 @@ async def pre_checkout(q: PreCheckoutQuery):
 
 @dp.message(F.successful_payment)
 async def paid(m: Message, state: FSMContext):
-    pid = m.successful_payment.invoice_payload
+    await generate_and_send(m, state)
+
+async def generate_and_send(m: Message, state: FSMContext):
     data = await state.get_data()
+    pid = data.get("product_id")
     p = PRODUCTS.get(pid, PRODUCTS.get("bot_visitor"))
-    await m.answer(f"⚙️ Генерирую бота...")
+    is_free = data.get("free_mode", False)
+    
+    if not is_free:
+        await m.answer(f"⚙️ Генерирую бота...")
+    
     prompt = p.get("prompt","").format(
         name=data.get("name","Имя"),
         about=data.get("about","Услуги"),
         contact=data.get("contact_username","username"),
         quiz_title=data.get("quiz_title","Опрос"),
-        channel_name=data.get("channel_name","Канал")
+        channel_name=data.get("channel_name","Канал"),
+        shop_name=data.get("shop_name","Магазин")
     )
     ai_code, mode = await generate_with_ai(prompt)
     if ai_code:
@@ -636,16 +775,45 @@ async def paid(m: Message, state: FSMContext):
             await m.answer("❌ Ошибка. Поддержка: @" + SELLER_USERNAME)
             await state.clear()
             return
+    
     zip_data = build_zip(code)
     await m.answer_document(
         document=types.BufferedInputFile(file=zip_data, filename=f"{pid}.zip"),
         caption=f"🎉 *Бот готов!*\n\n{mode}\n\n📦 В архиве: bot.py, config.ini, README.md\n⚡ Запуск за 5 минут!\nПоддержка: @{SELLER_USERNAME}",
         parse_mode="Markdown"
     )
-    add_sale(m.from_user.id, m.from_user.username or "unknown", p['name'], p['price'], mode)
-    if ADMIN_ID:
-        await bot.send_message(ADMIN_ID, f"💰 Продажа: {p['name']} ({p['price']}⭐)\nПокупатель: @{m.from_user.username or m.from_user.id}\nРежим: {mode}")
+    
+    if is_free:
+        add_admin_gen(p['name'], str(data), mode)
+    else:
+        add_sale(m.from_user.id, m.from_user.username or "unknown", p['name'], p['price'], mode)
+        if ADMIN_ID:
+            await bot.send_message(ADMIN_ID, f"💰 Продажа: {p['name']} ({p['price']}⭐)\nПокупатель: @{m.from_user.username or m.from_user.id}\nРежим: {mode}")
+    
     await state.clear()
+
+@dp.message(Command("generate"))
+async def cmd_generate(m: Message):
+    """Быстрая команда для админа: /generate"""
+    if m.from_user.id != ADMIN_ID:
+        await m.answer("🔒 Только для создателя")
+        return
+    kb = types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🤖 Визитка", callback_data="genfree_bot_visitor")],
+        [types.InlineKeyboardButton(text="📋 Квиз", callback_data="genfree_bot_quiz")],
+        [types.InlineKeyboardButton(text="🔔 Рассылка", callback_data="genfree_bot_notify")],
+        [types.InlineKeyboardButton(text="🛒 Магазин", callback_data="genfree_bot_shop")],
+    ])
+    await m.answer("🆓 *Быстрая генерация*\nВыбери тип:", reply_markup=kb, parse_mode="Markdown")
+
+@dp.message(Command("stats"))
+async def cmd_stats(m: Message):
+    if m.from_user.id != ADMIN_ID:
+        await m.answer("🔒 Только для создателя")
+        return
+    users, sales, total, top_products, _, admin_gens = get_stats()
+    text = f"📊 Статистика:\n👥 Пользователей: {users}\n💰 Продаж: {sales}\n💵 Выручка: {total}⭐\n🆓 Генераций: {admin_gens}"
+    await m.answer(text)
 
 @dp.message(Command("models"))
 async def cmd_models(m: Message):
@@ -681,7 +849,7 @@ async def run_aiohttp():
 async def main():
     init_db()
     await run_aiohttp()
-    logger.info(f"🚀 BOT FACTORY v6.0 запущен! Моделей: {len(WORKING_MODELS)}")
+    logger.info(f"🚀 BOT FACTORY v7.0 запущен! Моделей: {len(WORKING_MODELS)}")
     logger.info(f"Продавец: @{SELLER_USERNAME}")
     await dp.start_polling(bot)
 
