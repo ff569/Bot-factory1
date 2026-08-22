@@ -1,9 +1,8 @@
 """
-BOT-FACTORY v7.0 — ЭКСКЛЮЗИВ ДЛЯ СОЗДАТЕЛЯ
-VIP-команды только для админа, рыночные цены, расширенный функционал
-Бесплатная генерация для админа, расширенная статистика, уведомления
-Render.com, aiohttp антисон, OpenRouter + шаблоны
-Оплата Telegram Stars
+BOT-FACTORY v9.0 — НЕУБИВАЕМАЯ ВЕРСИЯ
+OpenRouter → Mistral → DeepSeek → Qwen → Шаблон
+Уведомления о статусе генерации
+Эксклюзивно для создателя @ebat_ya_beliy
 """
 import asyncio, logging, zipfile, io, re, os, json, sqlite3
 from datetime import datetime
@@ -27,6 +26,9 @@ TOKEN = config.get("BOT", "TOKEN")
 ADMIN_ID = int(config.get("BOT", "ADMIN_ID", fallback="0"))
 SELLER_USERNAME = config.get("BOT", "SELLER_USERNAME", fallback="support")
 OPENROUTER_KEY = config.get("OPENROUTER", "API_KEY", fallback="")
+MISTRAL_KEY = config.get("BACKUP_AI", "MISTRAL_KEY", fallback="")
+DEEPSEEK_KEY = config.get("BACKUP_AI", "DEEPSEEK_KEY", fallback="")
+QWEN_KEY = config.get("BACKUP_AI", "QWEN_KEY", fallback="")
 
 DEFAULT_MODELS = [
     "google/gemini-2.0-flash-lite-001",
@@ -74,6 +76,14 @@ def init_db():
         mode TEXT,
         date TEXT
     )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS portfolio (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        bot_name TEXT,
+        bot_type TEXT,
+        bot_link TEXT,
+        date TEXT
+    )""")
     conn.commit()
     conn.close()
 
@@ -113,6 +123,15 @@ def add_admin_gen(product, data, mode):
     conn.commit()
     conn.close()
 
+def add_portfolio(user_id, bot_name, bot_type, bot_link):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    c.execute("INSERT INTO portfolio (user_id, bot_name, bot_type, bot_link, date) VALUES (?, ?, ?, ?, ?)",
+              (user_id, bot_name, bot_type, bot_link, now))
+    conn.commit()
+    conn.close()
+
 def get_stats():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -128,8 +147,10 @@ def get_stats():
     last_sales = c.fetchall()
     c.execute("SELECT COUNT(*) FROM admin_generations")
     admin_gens = c.fetchone()[0]
+    c.execute("SELECT COUNT(*) FROM portfolio")
+    portfolio_count = c.fetchone()[0]
     conn.close()
-    return users, sales, total, top_products, last_sales, admin_gens
+    return users, sales, total, top_products, last_sales, admin_gens, portfolio_count
 
 # === ЗАГРУЗКА МОДЕЛЕЙ ===
 def fetch_free_models():
@@ -187,31 +208,30 @@ bot = Bot(token=TOKEN)
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage)
 
-# Рыночные цены
 PRODUCTS = {
     "bot_visitor": {
         "name": "🤖 Бот-Визитка",
-        "desc": "Красивая визитка: фото, услуги, контакты, отзывы. Для фрилансеров и экспертов.",
+        "desc": "Красивая визитка: услуги, контакты, отзывы. Для фрилансеров и бизнеса.",
         "price": 599,
         "prompt": "Напиши код Telegram бота на aiogram 3.x. Бот-визитка. Имя: {name}. Услуги: {about}. Контакт: @{contact}. При /start выводит инфу и 3 инлайн-кнопки: Связаться (url t.me/{contact}), Портфолио (url t.me/{contact}), Отзывы (callback_data=reviews). ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен из config.ini."
     },
     "bot_quiz": {
         "name": "📋 Бот-Квиз",
-        "desc": "Опросник на 5 вопросов с сохранением ответов. Для прогрева и лидогенерации.",
+        "desc": "Опросник на 5 вопросов с сохранением ответов.",
         "price": 999,
-        "prompt": "Напиши код Telegram бота на aiogram 3.x. Опросник: {quiz_title}. 5 вопросов через FSM. Ответы сохраняются в словарь и выводятся в конце. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен из config.ini."
+        "prompt": "Напиши код Telegram бота на aiogram 3.x. Опросник: {quiz_title}. 5 вопросов через FSM. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен из config.ini."
     },
     "bot_notify": {
         "name": "🔔 Бот-Рассылка",
-        "desc": "Сбор подписчиков в базу + админская рассылка. Для каналов и бизнеса.",
+        "desc": "Сбор подписчиков + админская рассылка.",
         "price": 1499,
-        "prompt": "Напиши код Telegram бота на aiogram 3.x. Рассылка: {channel_name}. /start добавляет юзера в SQLite. Команда /send только для ADMIN_ID, рассылает текст всем. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен и ADMIN_ID из config.ini."
+        "prompt": "Напиши код Telegram бота на aiogram 3.x. Рассылка: {channel_name}. /start добавляет юзера в SQLite. /send только для ADMIN_ID. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен и ADMIN_ID из config.ini."
     },
     "bot_shop": {
         "name": "🛒 Мини-Магазин",
-        "desc": "Каталог товаров, корзина, заявки админу. Для продаж в Telegram.",
+        "desc": "Каталог товаров, заявки админу. Для продаж в Telegram.",
         "price": 1999,
-        "prompt": "Напиши код Telegram бота на aiogram 3.x. Магазин: {shop_name}. 3 товара с ценами. Инлайн-кнопки для выбора. Заявка пересылается ADMIN_ID. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен и ADMIN_ID из config.ini."
+        "prompt": "Напиши код Telegram бота на aiogram 3.x. Магазин: {shop_name}. 3 товара с ценами. Инлайн-кнопки. Заявка пересылается ADMIN_ID. ТОЛЬКО ЧИСТЫЙ КОД PYTHON БЕЗ ПОЯСНЕНИЙ. Токен и ADMIN_ID из config.ini."
     }
 }
 
@@ -335,13 +355,16 @@ class FeedbackState(StatesGroup):
     waiting_complaint = State()
     waiting_idea = State()
 
-class AdminGenState(StatesGroup):
-    choosing_product = State()
-    entering_data = State()
+class PortfolioState(StatesGroup):
+    waiting_bot_name = State()
+    waiting_bot_type = State()
+    waiting_bot_link = State()
 
-async def generate_with_ai(prompt):
+# === ГЕНЕРАЦИЯ С ЗАПАСНЫМИ ИИ ===
+
+async def try_openrouter(prompt):
     if not OPENROUTER_KEY:
-        return None, "Ключ OpenRouter не задан"
+        return None, None
     reset_model_index()
     while True:
         model = get_next_model()
@@ -351,20 +374,93 @@ async def generate_with_ai(prompt):
             client = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=OPENROUTER_KEY, timeout=30)
             response = await client.chat.completions.create(
                 model=model,
-                messages=[
-                    {"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом без пояснений."},
-                    {"role": "user", "content": prompt}
-                ],
+                messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+                          {"role": "user", "content": prompt}],
                 temperature=0.2, max_tokens=2500
             )
             code = response.choices[0].message.content.strip()
             code = re.sub(r'^```(?:python)?\s*\n?', '', code)
             code = re.sub(r'\n?```\s*$', '', code)
             if 'import' in code and 'def ' in code and 'config.ini' in code:
-                return code, f"ИИ: {model}"
+                return code, f"✅ ИИ: {model}"
         except:
             continue
-    return None, "Все модели ИИ упали"
+    return None, None
+
+async def try_mistral(prompt):
+    if not MISTRAL_KEY:
+        return None, None
+    try:
+        client = AsyncOpenAI(base_url="https://api.mistral.ai/v1", api_key=MISTRAL_KEY, timeout=30)
+        response = await client.chat.completions.create(
+            model="mistral-small-latest",
+            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+                      {"role": "user", "content": prompt}],
+            temperature=0.2, max_tokens=2500
+        )
+        code = response.choices[0].message.content.strip()
+        code = re.sub(r'^```(?:python)?\s*\n?', '', code)
+        code = re.sub(r'\n?```\s*$', '', code)
+        if 'import' in code and 'def ' in code:
+            return code, "✅ ИИ: Mistral"
+    except:
+        pass
+    return None, None
+
+async def try_deepseek(prompt):
+    if not DEEPSEEK_KEY:
+        return None, None
+    try:
+        client = AsyncOpenAI(base_url="https://api.deepseek.com/v1", api_key=DEEPSEEK_KEY, timeout=30)
+        response = await client.chat.completions.create(
+            model="deepseek-chat",
+            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+                      {"role": "user", "content": prompt}],
+            temperature=0.2, max_tokens=2500
+        )
+        code = response.choices[0].message.content.strip()
+        code = re.sub(r'^```(?:python)?\s*\n?', '', code)
+        code = re.sub(r'\n?```\s*$', '', code)
+        if 'import' in code and 'def ' in code:
+            return code, "✅ ИИ: DeepSeek"
+    except:
+        pass
+    return None, None
+
+async def try_qwen(prompt):
+    if not QWEN_KEY:
+        return None, None
+    try:
+        client = AsyncOpenAI(base_url="https://dashscope.aliyuncs.com/compatible-mode/v1", api_key=QWEN_KEY, timeout=30)
+        response = await client.chat.completions.create(
+            model="qwen-turbo",
+            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+                      {"role": "user", "content": prompt}],
+            temperature=0.2, max_tokens=2500
+        )
+        code = response.choices[0].message.content.strip()
+        code = re.sub(r'^```(?:python)?\s*\n?', '', code)
+        code = re.sub(r'\n?```\s*$', '', code)
+        if 'import' in code and 'def ' in code:
+            return code, "✅ ИИ: Qwen"
+    except:
+        pass
+    return None, None
+
+async def generate_with_ai(prompt):
+    result = await try_openrouter(prompt)
+    if result and result[0]:
+        return result
+    result = await try_mistral(prompt)
+    if result and result[0]:
+        return result
+    result = await try_deepseek(prompt)
+    if result and result[0]:
+        return result
+    result = await try_qwen(prompt)
+    if result and result[0]:
+        return result
+    return None, "❌ Все ИИ не ответили. Использую шаблон."
 
 def build_zip(code):
     buffer = io.BytesIO()
@@ -372,13 +468,23 @@ def build_zip(code):
         zf.writestr("bot.py", code)
         zf.writestr("config.ini", "[BOT]\nTOKEN = YOUR_BOT_TOKEN_HERE\nADMIN_ID = YOUR_TELEGRAM_ID\n")
         zf.writestr("requirements.txt", "aiogram>=3.2.0\n")
-        zf.writestr("README.md", f"""# Запуск бота за 5 минут
-1. Зарегистрируйтесь на render.com
-2. Создайте Web Service, загрузите эти 3 файла
-3. Start Command: python bot.py
-4. Готово! Бот работает 24/7
+        zf.writestr("README.md", f"""🚀 КАК ЗАПУСТИТЬ БОТА ЗА 5 МИНУТ
+========================================
 
-Поддержка: @{SELLER_USERNAME}""")
+📦 В АРХИВЕ (3 файла):
+• bot.py — код бота
+• config.ini — настройки
+• README.md — инструкция
+
+⚡ ШАГИ:
+1. В @BotFather создай бота, скопируй токен
+2. Зайди на render.com → New Web Service
+3. Загрузи 3 файла
+4. В config.ini замени YOUR_BOT_TOKEN_HERE на токен
+5. Deploy
+
+Поддержка: @{SELLER_USERNAME}
+""")
     buffer.seek(0)
     return buffer.getvalue()
 
@@ -389,21 +495,18 @@ async def start(m: Message):
     add_user(m.from_user.id, m.from_user.username or "unknown")
     
     welcome_text = (
-        "🤖 *BOT FACTORY v7.0*\n"
+        "🤖 *BOT FACTORY v9.0*\n"
         "—————————————————\n"
         "🚀 *Создаю Telegram-ботов под ключ*\n\n"
         "📌 *Каталог:*\n"
-        "• Бот-Визитка — 599⭐ (~900₽)\n"
-        "• Бот-Квиз — 999⭐ (~1500₽)\n"
-        "• Бот-Рассылка — 1499⭐ (~2250₽)\n"
-        "• Мини-Магазин — 1999⭐ (~3000₽)\n\n"
+        "• Визитка — 599⭐\n"
+        "• Квиз — 999⭐\n"
+        "• Рассылка — 1499⭐\n"
+        "• Магазин — 1999⭐\n\n"
         "🧠 *Технология:*\n"
-        "Нейросеть (OpenRouter) или проверенный шаблон.\n"
-        "Ты получишь работающий код в любом случае.\n\n"
-        "💳 *Оплата:* Telegram Stars (без карт)\n"
-        "⚡ *Запуск:* за 5 минут по инструкции\n"
-        "🛡 *Гарантия:* поддержка поможет с запуском\n\n"
-        "👇 *Выбери действие:*"
+        "OpenRouter → Mistral → DeepSeek → Qwen\n"
+        "Если ИИ упал — шаблон.\n\n"
+        "👇 *Выберите действие:*"
     )
     
     if m.from_user.id == ADMIN_ID:
@@ -411,17 +514,19 @@ async def start(m: Message):
             [types.InlineKeyboardButton(text="👑 АДМИН-ПАНЕЛЬ", callback_data="admin_panel")],
             [types.InlineKeyboardButton(text="🆓 БЕСПЛАТНАЯ ГЕНЕРАЦИЯ", callback_data="admin_free_gen")],
             [types.InlineKeyboardButton(text="🛍 Каталог", callback_data="catalog")],
-            [types.InlineKeyboardButton(text="⭐ Отзывы", callback_data="view_feedback")],
+            [types.InlineKeyboardButton(text="📖 Что я получу?", callback_data="whatiget")],
+            [types.InlineKeyboardButton(text="📂 Портфолио", callback_data="portfolio_menu")],
             [types.InlineKeyboardButton(text="💬 Поддержка", url=f"https://t.me/{SELLER_USERNAME}")]
         ])
     else:
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
             [types.InlineKeyboardButton(text="🚀 НАЧАТЬ", callback_data="catalog")],
-            [types.InlineKeyboardButton(text="🛍 Каталог ботов", callback_data="catalog")],
-            [types.InlineKeyboardButton(text="❓ Как работает", callback_data="howto")],
-            [types.InlineKeyboardButton(text="⭐ Оставить отзыв", callback_data="leave_review")],
-            [types.InlineKeyboardButton(text="😢 Пожаловаться", callback_data="leave_complaint")],
-            [types.InlineKeyboardButton(text="💡 Предложить идею", callback_data="leave_idea")],
+            [types.InlineKeyboardButton(text="🛍 Каталог", callback_data="catalog")],
+            [types.InlineKeyboardButton(text="📖 Что я получу?", callback_data="whatiget")],
+            [types.InlineKeyboardButton(text="📂 Портфолио", callback_data="view_portfolio")],
+            [types.InlineKeyboardButton(text="⭐ Отзыв", callback_data="leave_review")],
+            [types.InlineKeyboardButton(text="😢 Жалоба", callback_data="leave_complaint")],
+            [types.InlineKeyboardButton(text="💡 Идея", callback_data="leave_idea")],
             [types.InlineKeyboardButton(text="💬 Поддержка", url=f"https://t.me/{SELLER_USERNAME}")]
         ])
     
@@ -434,26 +539,24 @@ async def admin_panel(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
         await c.answer("🔒 Только для создателя")
         return
-    users, sales, total, top_products, last_sales, admin_gens = get_stats()
+    users, sales, total, top_products, last_sales, admin_gens, portfolio_count = get_stats()
     text = (
         f"👑 *АДМИН-ПАНЕЛЬ*\n"
         f"—————————————————\n"
         f"👥 Пользователей: {users}\n"
         f"💰 Продаж: {sales}\n"
         f"💵 Выручка: {total} ⭐\n"
-        f"🆓 Твоих генераций: {admin_gens}\n"
+        f"🆓 Генераций: {admin_gens}\n"
+        f"📂 Портфолио: {portfolio_count}\n"
     )
-    if top_products:
-        text += "\n*Топ товаров:*\n"
-        for p, cnt in top_products:
-            text += f"• {p}: {cnt} шт.\n"
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="📊 Полная статистика", callback_data="stats")],
-        [types.InlineKeyboardButton(text="💰 История продаж", callback_data="sales_history")],
+        [types.InlineKeyboardButton(text="📊 Статистика", callback_data="stats")],
+        [types.InlineKeyboardButton(text="💰 Продажи", callback_data="sales_history")],
         [types.InlineKeyboardButton(text="🧠 Тест ИИ", callback_data="test_ai")],
         [types.InlineKeyboardButton(text="🔄 Обновить модели", callback_data="refresh_models")],
-        [types.InlineKeyboardButton(text="🆓 Бесплатная генерация", callback_data="admin_free_gen")],
-        [types.InlineKeyboardButton(text="🔙 Главное меню", callback_data="back_to_start")],
+        [types.InlineKeyboardButton(text="➕ Портфолио", callback_data="add_portfolio")],
+        [types.InlineKeyboardButton(text="🆓 Генерация", callback_data="admin_free_gen")],
+        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_start")],
     ])
     await c.message.answer(text, reply_markup=kb, parse_mode="Markdown")
     await c.answer()
@@ -463,12 +566,8 @@ async def stats(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
         await c.answer("🔒 Только для создателя")
         return
-    users, sales, total, top_products, last_sales, admin_gens = get_stats()
-    text = f"📊 *Полная статистика*\n\n👥 Пользователей: {users}\n💰 Продаж: {sales}\n💵 Выручка: {total} ⭐\n🆓 Твоих генераций: {admin_gens}\n\n"
-    if top_products:
-        text += "*Топ товаров:*\n"
-        for p, cnt in top_products:
-            text += f"• {p}: {cnt} шт.\n"
+    users, sales, total, top_products, last_sales, admin_gens, portfolio_count = get_stats()
+    text = f"📊 *Статистика*\n\n👥 Пользователей: {users}\n💰 Продаж: {sales}\n💵 Выручка: {total} ⭐\n🆓 Генераций: {admin_gens}\n📂 Портфолио: {portfolio_count}"
     await c.message.answer(text, parse_mode="Markdown")
     await c.answer()
 
@@ -485,12 +584,12 @@ async def sales_history(c: CallbackQuery):
     if not rows:
         await c.message.answer("Продаж пока нет.")
     else:
-        text = "*Последние продажи:*\n\n"
+        text = "*Продажи:*\n\n"
         total_sum = 0
         for s in rows:
-            text += f"• {s[2]} — {s[3]} ({s[4]}⭐) [{s[6]}]\n"
+            text += f"• {s[2]} — {s[3]} ({s[4]}⭐)\n"
             total_sum += s[4]
-        text += f"\n💵 *Всего за период: {total_sum} ⭐*"
+        text += f"\n💵 Итого: {total_sum} ⭐"
         await c.message.answer(text, parse_mode="Markdown")
     await c.answer()
 
@@ -499,13 +598,13 @@ async def test_ai(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
         await c.answer("🔒 Только для создателя")
         return
-    await c.message.answer("🧠 Тестирую ИИ-генерацию...")
+    await c.message.answer("🧠 Тестирую ИИ...")
     prompt = "Напиши код Telegram бота на aiogram 3.x. Простая визитка. Имя: Тест. ТОЛЬКО КОД."
     code, mode = await generate_with_ai(prompt)
     if code:
-        await c.message.answer(f"✅ *Готово!* Режим: {mode}\n\n```python\n{code[:1000]}\n```", parse_mode="Markdown")
+        await c.message.answer(f"✅ Готово! Режим: {mode}")
     else:
-        await c.message.answer(f"❌ Не сработало: {mode}")
+        await c.message.answer(f"❌ {mode}")
     await c.answer()
 
 @dp.callback_query(F.data == "view_feedback")
@@ -519,11 +618,11 @@ async def view_feedback(c: CallbackQuery):
     rows = cur.fetchall()
     conn.close()
     if not rows:
-        await c.message.answer("Отзывов пока нет.")
+        await c.message.answer("Отзывов нет.")
     else:
-        text = "*Последние отзывы/жалобы/идеи:*\n\n"
+        text = "*Отзывы:*\n\n"
         for r in rows:
-            text += f"[{r[3]}] @{r[2]}: {r[4][:80]}...\n"
+            text += f"[{r[3]}] {r[4][:50]}\n"
         await c.message.answer(text, parse_mode="Markdown")
     await c.answer()
 
@@ -536,11 +635,9 @@ async def refresh_models(c: CallbackQuery):
     new_models = fetch_free_models()
     if new_models:
         WORKING_MODELS = new_models
-        with open(MODEL_LIST_FILE, "w") as f:
-            json.dump({"updated": str(datetime.now()), "count": len(new_models), "models": new_models}, f)
-        await c.message.answer(f"✅ Модели обновлены! {len(new_models)} шт.")
+        await c.message.answer(f"✅ Моделей: {len(new_models)}")
     else:
-        await c.message.answer("❌ Не удалось обновить")
+        await c.message.answer("❌ Не удалось")
     await c.answer()
 
 @dp.callback_query(F.data == "back_to_start")
@@ -548,21 +645,80 @@ async def back_to_start(c: CallbackQuery):
     await start(c.message)
     await c.answer()
 
-# === БЕСПЛАТНАЯ ГЕНЕРАЦИЯ ДЛЯ АДМИНА ===
+# === ПОРТФОЛИО ===
 
-@dp.callback_query(F.data == "admin_free_gen")
-async def admin_free_gen(c: CallbackQuery, state: FSMContext):
+@dp.callback_query(F.data == "portfolio_menu")
+async def portfolio_menu(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
         await c.answer("🔒 Только для создателя")
         return
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🤖 Визитка (599⭐)", callback_data="genfree_bot_visitor")],
-        [types.InlineKeyboardButton(text="📋 Квиз (999⭐)", callback_data="genfree_bot_quiz")],
-        [types.InlineKeyboardButton(text="🔔 Рассылка (1499⭐)", callback_data="genfree_bot_notify")],
-        [types.InlineKeyboardButton(text="🛒 Магазин (1999⭐)", callback_data="genfree_bot_shop")],
+        [types.InlineKeyboardButton(text="➕ Добавить", callback_data="add_portfolio")],
+        [types.InlineKeyboardButton(text="👀 Смотреть", callback_data="view_portfolio")],
         [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_panel")],
     ])
-    await c.message.answer("🆓 *БЕСПЛАТНАЯ ГЕНЕРАЦИЯ*\nВыбери тип бота для себя:", reply_markup=kb, parse_mode="Markdown")
+    await c.message.answer("📂 Портфолио:", reply_markup=kb)
+    await c.answer()
+
+@dp.callback_query(F.data == "add_portfolio")
+async def add_portfolio(c: CallbackQuery, state: FSMContext):
+    if c.from_user.id != ADMIN_ID:
+        await c.answer("🔒 Только для создателя")
+        return
+    await c.message.answer("Введи название бота:")
+    await state.set_state(PortfolioState.waiting_bot_name)
+    await c.answer()
+
+@dp.message(PortfolioState.waiting_bot_name)
+async def get_bot_name(m: Message, state: FSMContext):
+    await state.update_data(bot_name=m.text)
+    await m.answer("Тип бота:")
+    await state.set_state(PortfolioState.waiting_bot_type)
+
+@dp.message(PortfolioState.waiting_bot_type)
+async def get_bot_type(m: Message, state: FSMContext):
+    await state.update_data(bot_type=m.text)
+    await m.answer("Ссылка (например @bot):")
+    await state.set_state(PortfolioState.waiting_bot_link)
+
+@dp.message(PortfolioState.waiting_bot_link)
+async def get_bot_link(m: Message, state: FSMContext):
+    data = await state.get_data()
+    add_portfolio(m.from_user.id, data['bot_name'], data['bot_type'], m.text)
+    await m.answer("✅ Добавлено!")
+    await state.clear()
+
+@dp.callback_query(F.data == "view_portfolio")
+async def view_portfolio(c: CallbackQuery):
+    conn = sqlite3.connect(DB_FILE)
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM portfolio ORDER BY id DESC LIMIT 10")
+    rows = cur.fetchall()
+    conn.close()
+    if not rows:
+        await c.message.answer("Портфолио пусто.")
+    else:
+        text = "*Портфолио:*\n\n"
+        for r in rows:
+            text += f"• {r[2]} ({r[3]}) — {r[4]}\n"
+        await c.message.answer(text, parse_mode="Markdown")
+    await c.answer()
+
+# === БЕСПЛАТНАЯ ГЕНЕРАЦИЯ ===
+
+@dp.callback_query(F.data == "admin_free_gen")
+async def admin_free_gen(c: CallbackQuery):
+    if c.from_user.id != ADMIN_ID:
+        await c.answer("🔒 Только для создателя")
+        return
+    kb = types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🤖 Визитка", callback_data="genfree_bot_visitor")],
+        [types.InlineKeyboardButton(text="📋 Квиз", callback_data="genfree_bot_quiz")],
+        [types.InlineKeyboardButton(text="🔔 Рассылка", callback_data="genfree_bot_notify")],
+        [types.InlineKeyboardButton(text="🛒 Магазин", callback_data="genfree_bot_shop")],
+        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_panel")],
+    ])
+    await c.message.answer("🆓 Бесплатная генерация:", reply_markup=kb)
     await c.answer()
 
 @dp.callback_query(F.data.startswith("genfree_"))
@@ -576,23 +732,23 @@ async def genfree_select(c: CallbackQuery, state: FSMContext):
         return
     await state.update_data(product_id=pid, free_mode=True)
     if pid == "bot_visitor":
-        await c.message.answer("👤 Введите имя / название:")
+        await c.message.answer("Имя / название:")
         await state.set_state(OrderState.entering_name)
     elif pid == "bot_quiz":
-        await c.message.answer("📋 Введите тему квиза:")
+        await c.message.answer("Тема квиза:")
         await state.set_state(OrderState.entering_quiz_title)
     elif pid == "bot_notify":
-        await c.message.answer("📢 Название рассылки:")
+        await c.message.answer("Название рассылки:")
         await state.set_state(OrderState.entering_channel_name)
     elif pid == "bot_shop":
-        await c.message.answer("🛒 Название магазина:")
+        await c.message.answer("Название магазина:")
         await state.set_state(OrderState.entering_shop_name)
     await c.answer()
 
 @dp.message(OrderState.entering_shop_name)
 async def get_shop_name(m: Message, state: FSMContext):
     await state.update_data(shop_name=m.text)
-    await m.answer("📞 Telegram username для связи (без @):")
+    await m.answer("Контакт (без @):")
     await state.set_state(OrderState.entering_contact)
 
 # === КАТАЛОГ ===
@@ -603,63 +759,71 @@ async def catalog(c: CallbackQuery):
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
             [types.InlineKeyboardButton(text=f"🎯 Выбрать ({p['price']}⭐)", callback_data=f"select_{pid}")]
         ])
-        await c.message.answer(f"*{p['name']}*\n{p['desc']}\nЦена: {p['price']}⭐ (~{p['price']*1.5:.0f}₽)", reply_markup=kb, parse_mode="Markdown")
+        await c.message.answer(f"*{p['name']}*\n{p['desc']}\nЦена: {p['price']}⭐", reply_markup=kb, parse_mode="Markdown")
     await c.answer()
 
 @dp.callback_query(F.data == "howto")
 async def howto(c: CallbackQuery):
+    await c.message.answer("1️⃣ Выберите бота\n2️⃣ Введите данные\n3️⃣ Оплатите звёздами\n4️⃣ Получите ZIP\n5️⃣ Запустите")
+    await c.answer()
+
+@dp.callback_query(F.data == "whatiget")
+async def whatiget(c: CallbackQuery):
     await c.message.answer(
-        "1️⃣ Выбираете бота\n2️⃣ Вводите данные\n3️⃣ Оплачиваете звёздами\n"
-        "4️⃣ Получаете ZIP\n5️⃣ Запускаете за 5 минут\n\n"
-        f"Поддержка: @{SELLER_USERNAME}"
+        "📦 *Вы получите:*\n\n"
+        "• bot.py — код\n"
+        "• config.ini — настройки\n"
+        "• README.md — инструкция\n\n"
+        f"Поддержка: @{SELLER_USERNAME}",
+        parse_mode="Markdown"
     )
     await c.answer()
 
-# === ОТЗЫВЫ / ЖАЛОБЫ / ИДЕИ ===
+# === ОТЗЫВЫ ===
 
 @dp.callback_query(F.data == "leave_review")
 async def leave_review(c: CallbackQuery, state: FSMContext):
-    await c.message.answer("⭐ Напишите ваш отзыв одним сообщением:")
+    await c.message.answer("⭐ Отзыв:")
     await state.set_state(FeedbackState.waiting_review)
     await c.answer()
 
 @dp.callback_query(F.data == "leave_complaint")
 async def leave_complaint(c: CallbackQuery, state: FSMContext):
-    await c.message.answer("😢 Опишите проблему одним сообщением:")
+    await c.message.answer("😢 Проблема:")
     await state.set_state(FeedbackState.waiting_complaint)
     await c.answer()
 
 @dp.callback_query(F.data == "leave_idea")
 async def leave_idea(c: CallbackQuery, state: FSMContext):
-    await c.message.answer("💡 Предложите идею по улучшению:")
+    await c.message.answer("💡 Идея:")
     await state.set_state(FeedbackState.waiting_idea)
     await c.answer()
 
 @dp.message(FeedbackState.waiting_review)
 async def save_review(m: Message, state: FSMContext):
     add_feedback(m.from_user.id, m.from_user.username or "unknown", "⭐ Отзыв", m.text)
-    await m.answer("✅ Спасибо за отзыв!")
+    await m.answer("✅ Спасибо!")
     if ADMIN_ID:
-        await bot.send_message(ADMIN_ID, f"⭐ Новый отзыв от @{m.from_user.username}:\n{m.text}")
+        await bot.send_message(ADMIN_ID, f"⭐ Отзыв: {m.text}")
     await state.clear()
 
 @dp.message(FeedbackState.waiting_complaint)
 async def save_complaint(m: Message, state: FSMContext):
     add_feedback(m.from_user.id, m.from_user.username or "unknown", "😢 Жалоба", m.text)
-    await m.answer("✅ Жалоба принята. Мы разберёмся.")
+    await m.answer("✅ Принято")
     if ADMIN_ID:
-        await bot.send_message(ADMIN_ID, f"😢 Жалоба от @{m.from_user.username}:\n{m.text}")
+        await bot.send_message(ADMIN_ID, f"😢 Жалоба: {m.text}")
     await state.clear()
 
 @dp.message(FeedbackState.waiting_idea)
 async def save_idea(m: Message, state: FSMContext):
     add_feedback(m.from_user.id, m.from_user.username or "unknown", "💡 Идея", m.text)
-    await m.answer("✅ Идея принята! Спасибо.")
+    await m.answer("✅ Спасибо!")
     if ADMIN_ID:
-        await bot.send_message(ADMIN_ID, f"💡 Идея от @{m.from_user.username}:\n{m.text}")
+        await bot.send_message(ADMIN_ID, f"💡 Идея: {m.text}")
     await state.clear()
 
-# === ПОКУПКА (с учётом бесплатного режима для админа) ===
+# === ПОКУПКА ===
 
 @dp.callback_query(F.data.startswith("select_"))
 async def select_product(c: CallbackQuery, state: FSMContext):
@@ -669,29 +833,29 @@ async def select_product(c: CallbackQuery, state: FSMContext):
         return
     await state.update_data(product_id=pid, free_mode=False)
     if pid == "bot_visitor":
-        await c.message.answer("👤 Введите имя / название:")
+        await c.message.answer("Имя / название:")
         await state.set_state(OrderState.entering_name)
     elif pid == "bot_quiz":
-        await c.message.answer("📋 Введите тему квиза:")
+        await c.message.answer("Тема квиза:")
         await state.set_state(OrderState.entering_quiz_title)
     elif pid == "bot_notify":
-        await c.message.answer("📢 Название рассылки:")
+        await c.message.answer("Название рассылки:")
         await state.set_state(OrderState.entering_channel_name)
     elif pid == "bot_shop":
-        await c.message.answer("🛒 Название магазина:")
+        await c.message.answer("Название магазина:")
         await state.set_state(OrderState.entering_shop_name)
     await c.answer()
 
 @dp.message(OrderState.entering_name)
 async def get_name(m: Message, state: FSMContext):
     await state.update_data(name=m.text)
-    await m.answer("📝 Опишите услуги:")
+    await m.answer("Опишите услуги:")
     await state.set_state(OrderState.entering_about)
 
 @dp.message(OrderState.entering_about)
 async def get_about(m: Message, state: FSMContext):
     await state.update_data(about=m.text)
-    await m.answer("📞 Telegram username (без @):")
+    await m.answer("Контакт (без @):")
     await state.set_state(OrderState.entering_contact)
 
 @dp.message(OrderState.entering_contact)
@@ -752,8 +916,7 @@ async def generate_and_send(m: Message, state: FSMContext):
     p = PRODUCTS.get(pid, PRODUCTS.get("bot_visitor"))
     is_free = data.get("free_mode", False)
     
-    if not is_free:
-        await m.answer(f"⚙️ Генерирую бота...")
+    await m.answer("⚙️ Генерирую бота...")
     
     prompt = p.get("prompt","").format(
         name=data.get("name","Имя"),
@@ -770,7 +933,7 @@ async def generate_and_send(m: Message, state: FSMContext):
         template_func = HARDCODED_TEMPLATES.get(pid)
         if template_func:
             code = template_func(data)
-            mode = "Шаблон (ИИ упал)"
+            mode = "🔧 Шаблон"
         else:
             await m.answer("❌ Ошибка. Поддержка: @" + SELLER_USERNAME)
             await state.clear()
@@ -779,7 +942,7 @@ async def generate_and_send(m: Message, state: FSMContext):
     zip_data = build_zip(code)
     await m.answer_document(
         document=types.BufferedInputFile(file=zip_data, filename=f"{pid}.zip"),
-        caption=f"🎉 *Бот готов!*\n\n{mode}\n\n📦 В архиве: bot.py, config.ini, README.md\n⚡ Запуск за 5 минут!\nПоддержка: @{SELLER_USERNAME}",
+        caption=f"🎉 *Бот готов!*\n\n{mode}\n\n⚡ Запуск за 5 минут!\nПоддержка: @{SELLER_USERNAME}",
         parse_mode="Markdown"
     )
     
@@ -788,13 +951,12 @@ async def generate_and_send(m: Message, state: FSMContext):
     else:
         add_sale(m.from_user.id, m.from_user.username or "unknown", p['name'], p['price'], mode)
         if ADMIN_ID:
-            await bot.send_message(ADMIN_ID, f"💰 Продажа: {p['name']} ({p['price']}⭐)\nПокупатель: @{m.from_user.username or m.from_user.id}\nРежим: {mode}")
+            await bot.send_message(ADMIN_ID, f"💰 Продажа: {p['name']} ({p['price']}⭐)")
     
     await state.clear()
 
 @dp.message(Command("generate"))
 async def cmd_generate(m: Message):
-    """Быстрая команда для админа: /generate"""
     if m.from_user.id != ADMIN_ID:
         await m.answer("🔒 Только для создателя")
         return
@@ -804,24 +966,20 @@ async def cmd_generate(m: Message):
         [types.InlineKeyboardButton(text="🔔 Рассылка", callback_data="genfree_bot_notify")],
         [types.InlineKeyboardButton(text="🛒 Магазин", callback_data="genfree_bot_shop")],
     ])
-    await m.answer("🆓 *Быстрая генерация*\nВыбери тип:", reply_markup=kb, parse_mode="Markdown")
+    await m.answer("🆓 Генерация:", reply_markup=kb)
 
 @dp.message(Command("stats"))
 async def cmd_stats(m: Message):
     if m.from_user.id != ADMIN_ID:
         await m.answer("🔒 Только для создателя")
         return
-    users, sales, total, top_products, _, admin_gens = get_stats()
-    text = f"📊 Статистика:\n👥 Пользователей: {users}\n💰 Продаж: {sales}\n💵 Выручка: {total}⭐\n🆓 Генераций: {admin_gens}"
-    await m.answer(text)
+    users, sales, total, top_products, _, admin_gens, portfolio_count = get_stats()
+    await m.answer(f"📊 Пользователей: {users}\n💰 Продаж: {sales}\n💵 Выручка: {total}⭐")
 
 @dp.message(Command("models"))
 async def cmd_models(m: Message):
     if m.from_user.id != ADMIN_ID: return
-    text = f"Моделей: {len(WORKING_MODELS)}\n"
-    for i, model in enumerate(WORKING_MODELS[:10], 1):
-        text += f"{i}. {model}\n"
-    await m.answer(text)
+    await m.answer(f"Моделей: {len(WORKING_MODELS)}")
 
 @dp.message(Command("refresh"))
 async def cmd_refresh(m: Message):
@@ -830,9 +988,9 @@ async def cmd_refresh(m: Message):
     new_models = fetch_free_models()
     if new_models:
         WORKING_MODELS = new_models
-        await m.answer(f"✅ Обновлено! {len(new_models)} моделей")
+        await m.answer(f"✅ {len(new_models)} моделей")
     else:
-        await m.answer("❌ Не удалось обновить")
+        await m.answer("❌ Не удалось")
 
 async def handle_ping(request):
     return web.Response(text="OK")
@@ -844,13 +1002,11 @@ async def run_aiohttp():
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", 8080)
     await site.start()
-    logger.info("Антисон запущен на порту 8080")
 
 async def main():
     init_db()
     await run_aiohttp()
-    logger.info(f"🚀 BOT FACTORY v7.0 запущен! Моделей: {len(WORKING_MODELS)}")
-    logger.info(f"Продавец: @{SELLER_USERNAME}")
+    logger.info(f"🚀 BOT FACTORY v9.0 запущен!")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
