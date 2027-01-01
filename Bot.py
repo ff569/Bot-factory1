@@ -34,7 +34,7 @@ def _get_config(section, key, env_var, fallback=None):
 
 TOKEN = _get_config("BOT", "TOKEN", "BOT_TOKEN")
 ADMIN_ID = int(_get_config("BOT", "ADMIN_ID", "ADMIN_ID", fallback="0"))
-SELLER_USERNAME = _get_config("BOT", "SELLER_USERNAME", "SELLER_USERNAME", fallback="support")
+SELLER_USERNAME = _get_config("BOT", "SELLER_USERNAME", "SELLER_USERNAME", fallback="support").lstrip("@")
 OPENROUTER_KEY = _get_config("OPENROUTER", "API_KEY", "OPENROUTER_API_KEY", fallback="")
 MISTRAL_KEY = _get_config("BACKUP_AI", "MISTRAL_KEY", "MISTRAL_API_KEY", fallback="")
 DEEPSEEK_KEY = _get_config("BACKUP_AI", "DEEPSEEK_KEY", "DEEPSEEK_API_KEY", fallback="")
@@ -557,7 +557,50 @@ def _clean_ai_code(raw):
     code = re.sub(r'\n?```\s*$', '', code)
     return code
 
-async def try_openrouter(prompt):
+def _validate_config_access(code):
+    """Check that config section names in code match [BOT] (uppercase) written by build_zip."""
+    # Find all config["..."] or config.get("...") accesses
+    section_refs = re.findall(r'config\[["\']([^"\']+)["\']\]', code)
+    section_refs += re.findall(r'config\.get\(["\']([^"\']+)["\']', code)
+    for section in section_refs:
+        if section != "BOT":
+            logger.warning(f"Config section '{section}' doesn't match '[BOT]' — will KeyError")
+            return False
+    # Also check TOKEN access pattern
+    if 'config' in code and 'TOKEN' in code.upper():
+        # If code reads token, section must be BOT
+        if re.search(r'config\[["\'][a-z]', code):
+            logger.warning("Lowercase config section detected — KeyError at runtime")
+            return False
+    return True
+
+def _validate_bot_features(code, pid):
+    """Check that generated code has required features for the bot type."""
+    checks = {
+        "bot_quiz": ["FSMContext", "StatesGroup", "set_state"],
+        "bot_shop": ["PRODUCTS", "callback_data", "InlineKeyboardButton"],
+        "bot_notify": ["sqlite3", "ADMIN_ID", "send_message"],
+        "bot_visitor": ["InlineKeyboardMarkup", "InlineKeyboardButton", "t.me"],
+    }
+    required = checks.get(pid, [])
+    for feature in required:
+        if feature not in code:
+            logger.warning(f"Bot type '{pid}' missing required feature: {feature}")
+            return False
+    return True
+
+def _validate_generated_bot(code, pid):
+    """Comprehensive validation: syntax + config + features."""
+    if not _validate_python_code(code):
+        logger.warning("Syntax error in generated code")
+        return False
+    if not _validate_config_access(code):
+        return False
+    if not _validate_bot_features(code, pid):
+        return False
+    return True
+
+async def try_openrouter(prompt, pid):
     if not OPENROUTER_KEY:
         return None, None
     reset_model_index()
@@ -569,12 +612,12 @@ async def try_openrouter(prompt):
             client = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=OPENROUTER_KEY, timeout=30)
             response = await client.chat.completions.create(
                 model=model,
-                messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+                messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом. Используй config['BOT']['TOKEN'] для чтения токена."},
                           {"role": "user", "content": prompt}],
                 temperature=0.2, max_tokens=2500
             )
             code = _clean_ai_code(response.choices[0].message.content)
-            if 'import' in code and 'def ' in code and _validate_python_code(code):
+            if 'import' in code and 'def ' in code and _validate_generated_bot(code, pid):
                 return code, f"✅ ИИ: {model}"
             logger.warning(f"OpenRouter model {model} returned invalid code")
         except Exception as e:
@@ -582,74 +625,74 @@ async def try_openrouter(prompt):
             continue
     return None, None
 
-async def try_mistral(prompt):
+async def try_mistral(prompt, pid):
     if not MISTRAL_KEY:
         return None, None
     try:
         client = AsyncOpenAI(base_url="https://api.mistral.ai/v1", api_key=MISTRAL_KEY, timeout=30)
         response = await client.chat.completions.create(
             model="mistral-small-latest",
-            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом. Используй config['BOT']['TOKEN'] для чтения токена."},
                       {"role": "user", "content": prompt}],
             temperature=0.2, max_tokens=2500
         )
         code = _clean_ai_code(response.choices[0].message.content)
-        if 'import' in code and 'def ' in code and _validate_python_code(code):
+        if 'import' in code and 'def ' in code and _validate_generated_bot(code, pid):
             return code, "✅ ИИ: Mistral"
         logger.warning("Mistral returned invalid code")
     except Exception as e:
         logger.warning(f"Mistral failed: {e}")
     return None, None
 
-async def try_deepseek(prompt):
+async def try_deepseek(prompt, pid):
     if not DEEPSEEK_KEY:
         return None, None
     try:
         client = AsyncOpenAI(base_url="https://api.deepseek.com/v1", api_key=DEEPSEEK_KEY, timeout=30)
         response = await client.chat.completions.create(
             model="deepseek-chat",
-            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом. Используй config['BOT']['TOKEN'] для чтения токена."},
                       {"role": "user", "content": prompt}],
             temperature=0.2, max_tokens=2500
         )
         code = _clean_ai_code(response.choices[0].message.content)
-        if 'import' in code and 'def ' in code and _validate_python_code(code):
+        if 'import' in code and 'def ' in code and _validate_generated_bot(code, pid):
             return code, "✅ ИИ: DeepSeek"
         logger.warning("DeepSeek returned invalid code")
     except Exception as e:
         logger.warning(f"DeepSeek failed: {e}")
     return None, None
 
-async def try_qwen(prompt):
+async def try_qwen(prompt, pid):
     if not QWEN_KEY:
         return None, None
     try:
         client = AsyncOpenAI(base_url="https://dashscope.aliyuncs.com/compatible-mode/v1", api_key=QWEN_KEY, timeout=30)
         response = await client.chat.completions.create(
             model="qwen-turbo",
-            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом."},
+            messages=[{"role": "system", "content": "Ты senior Python разработчик. Отвечай ТОЛЬКО чистым кодом. Используй config['BOT']['TOKEN'] для чтения токена."},
                       {"role": "user", "content": prompt}],
             temperature=0.2, max_tokens=2500
         )
         code = _clean_ai_code(response.choices[0].message.content)
-        if 'import' in code and 'def ' in code and _validate_python_code(code):
+        if 'import' in code and 'def ' in code and _validate_generated_bot(code, pid):
             return code, "✅ ИИ: Qwen"
         logger.warning("Qwen returned invalid code")
     except Exception as e:
         logger.warning(f"Qwen failed: {e}")
     return None, None
 
-async def generate_with_ai(prompt):
-    result = await try_openrouter(prompt)
+async def generate_with_ai(prompt, pid):
+    result = await try_openrouter(prompt, pid)
     if result and result[0]:
         return result
-    result = await try_mistral(prompt)
+    result = await try_mistral(prompt, pid)
     if result and result[0]:
         return result
-    result = await try_deepseek(prompt)
+    result = await try_deepseek(prompt, pid)
     if result and result[0]:
         return result
-    result = await try_qwen(prompt)
+    result = await try_qwen(prompt, pid)
     if result and result[0]:
         return result
     return None, "❌ Все ИИ не ответили. Использую шаблон."
@@ -829,7 +872,7 @@ async def test_ai(c: CallbackQuery):
     await c.message.answer("📋 Диагностика:\n" + "\n".join(diag))
     
     prompt = "Напиши код Telegram бота на aiogram 3.x. Простая визитка. Имя: Тест. ТОЛЬКО КОД."
-    code, mode = await generate_with_ai(prompt)
+    code, mode = await generate_with_ai(prompt, "bot_visitor")
     if code:
         await c.message.answer(f"✅ Готово! Режим: {mode}")
     else:
@@ -1157,7 +1200,7 @@ async def generate_and_send(m: Message, state: FSMContext):
                   .replace("{channel_name}", str(data.get("channel_name", "Канал")))
                   .replace("{shop_name}", str(data.get("shop_name", "Магазин"))))
         
-        ai_code, mode = await generate_with_ai(prompt)
+        ai_code, mode = await generate_with_ai(prompt, pid)
         if ai_code:
             code = ai_code
         else:
@@ -1170,8 +1213,8 @@ async def generate_and_send(m: Message, state: FSMContext):
                 await state.clear()
                 return
         
-        if not _validate_python_code(code):
-            logger.error(f"Generated code for {pid} failed validation, falling back to template")
+        if not _validate_generated_bot(code, pid):
+            logger.error(f"Generated code for {pid} failed deep validation, falling back to template")
             template_func = HARDCODED_TEMPLATES.get(pid)
             if template_func:
                 code = template_func(data)
