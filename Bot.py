@@ -22,21 +22,33 @@ logger = logging.getLogger(__name__)
 
 config = ConfigParser()
 config.read(os.path.join(os.path.dirname(__file__), "config.ini"))
-TOKEN = config.get("BOT", "TOKEN")
-ADMIN_ID = int(config.get("BOT", "ADMIN_ID", fallback="0"))
-SELLER_USERNAME = config.get("BOT", "SELLER_USERNAME", fallback="support")
-OPENROUTER_KEY = config.get("OPENROUTER", "API_KEY", fallback="")
-MISTRAL_KEY = config.get("BACKUP_AI", "MISTRAL_KEY", fallback="")
-DEEPSEEK_KEY = config.get("BACKUP_AI", "DEEPSEEK_KEY", fallback="")
-QWEN_KEY = config.get("BACKUP_AI", "QWEN_KEY", fallback="")
+
+def _get_config(section, key, env_var, fallback=None):
+    val = os.getenv(env_var)
+    if val:
+        return val
+    try:
+        return config.get(section, key, fallback=fallback)
+    except Exception:
+        return fallback
+
+TOKEN = _get_config("BOT", "TOKEN", "BOT_TOKEN")
+ADMIN_ID = int(_get_config("BOT", "ADMIN_ID", "ADMIN_ID", fallback="0"))
+SELLER_USERNAME = _get_config("BOT", "SELLER_USERNAME", "SELLER_USERNAME", fallback="support")
+OPENROUTER_KEY = _get_config("OPENROUTER", "API_KEY", "OPENROUTER_API_KEY", fallback="")
+MISTRAL_KEY = _get_config("BACKUP_AI", "MISTRAL_KEY", "MISTRAL_API_KEY", fallback="")
+DEEPSEEK_KEY = _get_config("BACKUP_AI", "DEEPSEEK_KEY", "DEEPSEEK_API_KEY", fallback="")
+QWEN_KEY = _get_config("BACKUP_AI", "QWEN_KEY", "QWEN_API_KEY", fallback="")
 
 DEFAULT_MODELS = [
-    "google/gemini-2.0-flash-lite-001",
-    "google/gemini-flash-1.5",
-    "deepseek/deepseek-chat-v3-0324:free",
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "mistralai/mistral-7b-instruct:free",
-    "qwen/qwen-2.5-72b-instruct:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "liquid/lfm-3-1.7b:free",
+    "particle-ai/particle-1:free",
+    "recursive/flint-v1.1:free",
+    "prime-intellect/intellect-4:free",
 ]
 
 MODEL_LIST_FILE = os.path.join(os.path.dirname(__file__), "working_models.json")
@@ -157,36 +169,50 @@ def fetch_free_models():
     try:
         resp = requests.get("https://openrouter.ai/api/v1/models", timeout=15)
         if resp.status_code != 200:
+            logger.warning(f"OpenRouter models endpoint returned {resp.status_code}")
             return []
         data = resp.json().get("data", [])
         free_models = []
         for model in data:
             model_id = model.get("id", "")
             if ":free" in model_id or (
-                model.get("pricing", {}).get("promo") == "0" 
+                model.get("pricing", {}).get("promo") == "0"
                 and model.get("pricing", {}).get("completion") == "0"
             ):
                 free_models.append(model_id)
         priority = [m for m in DEFAULT_MODELS if m in free_models]
         others = [m for m in free_models if m not in priority]
+        logger.info(f"Fetched {len(free_models)} free models from OpenRouter")
         return priority + others
-    except:
+    except Exception as e:
+        logger.warning(f"Failed to fetch OpenRouter models: {e}")
         return []
 
 def load_model_list():
-    try:
-        with open(MODEL_LIST_FILE, "r") as f:
-            data = json.load(f)
-            models = data.get("models", [])
-            if models:
-                return models
-    except:
-        pass
+    # Refresh cache if older than 24 hours or missing
+    if os.path.exists(MODEL_LIST_FILE):
+        try:
+            age = datetime.now() - datetime.fromtimestamp(os.path.getmtime(MODEL_LIST_FILE))
+            if age.total_seconds() < 86400:
+                with open(MODEL_LIST_FILE, "r") as f:
+                    data = json.load(f)
+                    models = data.get("models", [])
+                    if models:
+                        logger.info(f"Using cached models ({len(models)} models, age {age.days}d)")
+                        return models
+            else:
+                logger.info("Model cache expired, refreshing...")
+        except Exception as e:
+            logger.warning(f"Error reading model cache: {e}")
     models = fetch_free_models()
     if models:
-        with open(MODEL_LIST_FILE, "w") as f:
-            json.dump({"updated": str(datetime.now()), "count": len(models), "models": models}, f)
+        try:
+            with open(MODEL_LIST_FILE, "w") as f:
+                json.dump({"updated": str(datetime.now()), "count": len(models), "models": models}, f)
+        except Exception as e:
+            logger.warning(f"Could not write model cache: {e}")
         return models
+    logger.warning(f"Using fallback DEFAULT_MODELS ({len(DEFAULT_MODELS)} models)")
     return DEFAULT_MODELS
 
 WORKING_MODELS = load_model_list()
@@ -790,13 +816,24 @@ async def test_ai(c: CallbackQuery):
     if c.from_user.id != ADMIN_ID:
         await c.answer("🔒 Только для создателя")
         return
-    await c.message.answer("🧠 Тестирую ИИ...")
+    await c.message.answer("🧠 Диагностика ИИ...")
+    
+    diag = []
+    diag.append(f"OpenRouter key: {'✅ установлен' if OPENROUTER_KEY and 'your_' not in OPENROUTER_KEY else '❌ не задан или плейсхолдер'}")
+    diag.append(f"Mistral key: {'✅ установлен' if MISTRAL_KEY and 'your_' not in MISTRAL_KEY else '❌ не задан'}")
+    diag.append(f"DeepSeek key: {'✅ установлен' if DEEPSEEK_KEY and 'your_' not in DEEPSEEK_KEY else '❌ не задан'}")
+    diag.append(f"Qwen key: {'✅ установлен' if QWEN_KEY and 'your_' not in QWEN_KEY else '❌ не задан'}")
+    diag.append(f"Models loaded: {len(WORKING_MODELS)}")
+    diag.append(f"First model: {WORKING_MODELS[0] if WORKING_MODELS else 'нет'}")
+    
+    await c.message.answer("📋 Диагностика:\n" + "\n".join(diag))
+    
     prompt = "Напиши код Telegram бота на aiogram 3.x. Простая визитка. Имя: Тест. ТОЛЬКО КОД."
     code, mode = await generate_with_ai(prompt)
     if code:
         await c.message.answer(f"✅ Готово! Режим: {mode}")
     else:
-        await c.message.answer(f"❌ {mode}")
+        await c.message.answer(f"❌ {mode}\n\nПроверь логи сервера для деталей.")
     await c.answer()
 
 @dp.callback_query(F.data == "view_feedback")
