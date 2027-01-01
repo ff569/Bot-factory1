@@ -22,13 +22,23 @@ logger = logging.getLogger(__name__)
 
 config = ConfigParser()
 config.read(os.path.join(os.path.dirname(__file__), "config.ini"))
-TOKEN = config.get("BOT", "TOKEN")
-ADMIN_ID = int(config.get("BOT", "ADMIN_ID", fallback="0"))
-SELLER_USERNAME = config.get("BOT", "SELLER_USERNAME", fallback="support")
-OPENROUTER_KEY = config.get("OPENROUTER", "API_KEY", fallback="")
-MISTRAL_KEY = config.get("BACKUP_AI", "MISTRAL_KEY", fallback="")
-DEEPSEEK_KEY = config.get("BACKUP_AI", "DEEPSEEK_KEY", fallback="")
-QWEN_KEY = config.get("BACKUP_AI", "QWEN_KEY", fallback="")
+
+def _get_config(section, key, env_var, fallback=None):
+    val = os.getenv(env_var)
+    if val:
+        return val
+    try:
+        return config.get(section, key, fallback=fallback)
+    except Exception:
+        return fallback
+
+TOKEN = _get_config("BOT", "TOKEN", "BOT_TOKEN")
+ADMIN_ID = int(_get_config("BOT", "ADMIN_ID", "ADMIN_ID", fallback="0"))
+SELLER_USERNAME = _get_config("BOT", "SELLER_USERNAME", "SELLER_USERNAME", fallback="support")
+OPENROUTER_KEY = _get_config("OPENROUTER", "API_KEY", "OPENROUTER_API_KEY", fallback="")
+MISTRAL_KEY = _get_config("BACKUP_AI", "MISTRAL_KEY", "MISTRAL_API_KEY", fallback="")
+DEEPSEEK_KEY = _get_config("BACKUP_AI", "DEEPSEEK_KEY", "DEEPSEEK_API_KEY", fallback="")
+QWEN_KEY = _get_config("BACKUP_AI", "QWEN_KEY", "QWEN_API_KEY", fallback="")
 
 DEFAULT_MODELS = [
     "google/gemini-2.0-flash-lite-001",
