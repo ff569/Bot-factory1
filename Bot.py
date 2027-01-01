@@ -795,9 +795,9 @@ async def sales_history(c: CallbackQuery):
         await c.answer("🔒 Только для создателя")
         return
     conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("SELECT * FROM sales ORDER BY id DESC LIMIT 20")
-    rows = c.fetchall()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM sales ORDER BY id DESC LIMIT 20")
+    rows = cur.fetchall()
     conn.close()
     if not rows:
         await c.message.answer("Продаж пока нет.")
